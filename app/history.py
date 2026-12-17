@@ -9,11 +9,15 @@ disk, so the transcript is always there and can be recalled from the sidebar.
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+
+try:
+    from workspace import data_root
+except ImportError:  # pragma: no cover - direct execution from the app folder
+    from app.workspace import data_root
 
 
 @dataclass
@@ -53,9 +57,7 @@ class Exchange:
 
 def history_path() -> Path:
     """Where the transcript is written."""
-    root = os.environ.get("REPOLENS_DATA_DIR", "").strip()
-    base = Path(root).expanduser() if root else Path(__file__).resolve().parents[1] / "data"
-    path = base / "history.json"
+    path = data_root() / "history.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

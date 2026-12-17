@@ -54,7 +54,7 @@ keeps pydantic, LiteLLM and ChromaDB mutually compatible - a newer pydantic brea
 ChromaDB 1.5, and a newer LiteLLM needs pydantic 2.11+.
 
 ```bash
-git clone <repo>
+git clone https://github.com/VikrantCodes/RepoLens
 cd RepoLens
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r app/requirements.txt
@@ -76,7 +76,12 @@ after that is local.
 If the app ever falls back to the numpy index, `doctor` says why:
 
 ```bash
+# from a checkout
 PYTHONPATH=app .venv/bin/python -m app.cli doctor
+
+# or install the package and use the console script
+pip install .
+repolens doctor
 ```
 
 ```
@@ -281,10 +286,12 @@ data/
 └── history.json     the question and answer transcript
 ```
 
-The root is configurable with `REPOLENS_DATA_DIR`. Because the clone is a real
-working tree, the indexed code can be opened, grepped and diffed like any other
-checkout - and read it in the **Files** tab. **Remove from disk** in the sidebar
-deletes the clone, the index and the transcript entries for it.
+The root is configurable with `REPOLENS_DATA_DIR`. In a checkout it is
+`<project>/data`; installed as a package it is `~/.repolens/data`, because
+site-packages is not a place to keep cloned repositories. Because the clone is
+a real working tree, the indexed code can be opened, grepped and diffed like
+any other checkout - and read it in the **Files** tab. **Remove from disk** in
+the sidebar deletes the clone, the index and the transcript entries for it.
 
 Clones outlive the browser session and the container. Reopen the app and the
 sidebar offers the clones already on disk under **Clones on disk** - pick one
@@ -293,7 +300,7 @@ from in a `.repolens.json` file next to the checkout.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `REPOLENS_DATA_DIR` | `<project>/data` | Where clones, the Chroma index and the transcript are written. |
+| `REPOLENS_DATA_DIR` | `<project>/data`, or `~/.repolens/data` when installed | Where clones, the Chroma index and the transcript are written. |
 | `GROQ_API_KEY` | *empty* | Groq key. Read from the environment, entered in the sidebar, or both. |
 | `NVIDIA_API_KEY` | *empty* | NVIDIA NIM key. |
 | `OPENAI_API_KEY` | *empty* | OpenAI key. |
@@ -441,8 +448,9 @@ GitPython, requests.
 |-----|--------|
 | `pydantic>=2.0,<2.11` | LiteLLM 1.63 and ChromaDB 1.5 are modelled against pydantic 2.10; newer LiteLLM uses `typing_extensions.ReadOnly`, which pydantic 2.10 cannot model. |
 | `litellm>=1.60,<1.64` | Keeps the provider surface stable across the pinned pydantic version. |
-| `chromadb>=0.6,<1.6` | The on-disk index format is version specific. |
+| `chromadb>=1.0,<1.6` | The on-disk index format is version specific. 1.0 is the oldest release with the embedding-function protocol the app relies on. |
 | `torch>=2.4,<2.16` | torch 2.16 loads SentenceTransformer checkpoints as meta tensors on aarch64 and fails with *"Cannot copy out of meta tensor"*. |
+| `streamlit>=1.68,<2` | `st.iframe`, which the theme detector uses, arrived in 1.68. Older releases fall back to the deprecated components API and print a warning. |
 
 Python itself is pinned too, and not by preference: ChromaDB needs `onnxruntime`,
 which has no wheel for Python 3.13 or newer - so 3.11/3.12 are the newest

@@ -25,14 +25,27 @@ from pathlib import Path
 
 import git
 
-# app/workspace.py -> parents[1] is the project root.
-DEFAULT_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+USER_DATA_DIR = Path.home() / ".repolens"
+
+
+def default_data_root() -> Path:
+    """Where the managed workspace lives.
+
+    In a source checkout that is ``<project>/data``. When RepoLens is
+    installed as a package there is no project directory, so the workspace
+    goes under the user's home - site-packages is not a sensible place to
+    keep cloned repositories, and is often read-only.
+    """
+    project = Path(__file__).resolve().parents[1]
+    if (project / "pyproject.toml").exists():
+        return project / "data"
+    return USER_DATA_DIR / "data"
 
 
 def data_root() -> Path:
     """Return the managed data root, honouring ``REPOLENS_DATA_DIR``."""
     configured = os.environ.get("REPOLENS_DATA_DIR", "").strip()
-    root = Path(configured).expanduser() if configured else DEFAULT_DATA_DIR
+    root = Path(configured).expanduser() if configured else default_data_root()
     root.mkdir(parents=True, exist_ok=True)
     return root
 

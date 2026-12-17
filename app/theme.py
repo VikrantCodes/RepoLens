@@ -18,7 +18,6 @@ correctly.
 from __future__ import annotations
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 THEME_DETECTOR_HEIGHT = 1
 
@@ -96,8 +95,9 @@ THEME_CSS = """
   --rl-code-bg: #20201d;
 }
 
-/* Hide the detector iframe. */
-iframe[title="repolens-theme-detector"] {
+/* Hide the theme detector frame. */
+iframe[title="repolens-theme-detector"],
+[data-testid="stIFrame"] iframe {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -347,10 +347,24 @@ hr { border-color: var(--rl-border); }
 
 def apply_theme() -> None:
     """Install the theme detector and the design system stylesheet."""
-    components.html(
-        f'<iframe title="repolens-theme-detector"></iframe>{THEME_DETECTOR_HTML}',
-        height=THEME_DETECTOR_HEIGHT,
-    )
+    # The detector needs a same-origin frame so its script can read the parent
+    # document. st.iframe is the current API for that; st.components.v1.html
+    # is the deprecated one and is kept only as a fallback for older Streamlit
+    # releases, where it still works but prints a warning.
+    if hasattr(st, "iframe"):
+        st.iframe(
+            THEME_DETECTOR_HTML,
+            width=1,
+            height=THEME_DETECTOR_HEIGHT,
+            alt="",
+        )
+    else:  # pragma: no cover - only on Streamlit < 1.68
+        import streamlit.components.v1 as components
+
+        components.html(
+            f'<iframe title="repolens-theme-detector"></iframe>{THEME_DETECTOR_HTML}',
+            height=THEME_DETECTOR_HEIGHT,
+        )
     st.markdown(THEME_CSS, unsafe_allow_html=True)
 
 

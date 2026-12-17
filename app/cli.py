@@ -13,15 +13,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+try:
+    from app.interpreter import runtime_summary, virtualenv_python
+    from app.vectorstore import open_vector_store
+    from app.workspace import vector_store_root
+except ImportError:  # pragma: no cover - running from the app folder
+    from interpreter import runtime_summary, virtualenv_python
+    from vectorstore import open_vector_store
+    from workspace import vector_store_root
+
 APP_FILE = Path(__file__).with_name("streamlit_app.py")
 
 
 def _run_doctor() -> int:
     """Report the runtime, the vector store backend and the provider setup."""
-    from interpreter import runtime_summary, virtualenv_python
-    from vectorstore import open_vector_store
-    from workspace import vector_store_root
-
     runtime = runtime_summary()
     print("RepoLens doctor")
     print("-" * 40)

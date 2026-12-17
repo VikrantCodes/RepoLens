@@ -27,9 +27,9 @@ ensure_project_interpreter()
 import requests  # noqa: E402
 import streamlit as st  # noqa: E402
 from litellm import completion  # noqa: E402
-from sentence_transformers import SentenceTransformer  # noqa: E402
 
 try:
+    from embeddings import load_embedding_model
     from history import Passage, history_path
     from history import add as history_add
     from history import clear as history_clear
@@ -56,6 +56,7 @@ try:
         vector_store_root,
     )
 except ImportError:  # pragma: no cover - direct execution from the app folder
+    from app.embeddings import load_embedding_model
     from app.history import Passage, history_path
     from app.history import add as history_add
     from app.history import clear as history_clear
@@ -515,23 +516,23 @@ st.session_state.llm_config["max_tokens"] = st.sidebar.number_input(
 if config.get("description"):
     st.sidebar.caption(config["description"])
 
-# --- Embeddings Model (auto-load on startup) ---
+
+# --- Embeddings Model ---
+#
+# The model is a process-wide singleton behind a lock, and the state lives in
+# app/embeddings.py rather than here: Streamlit re-executes the script file
+# on every rerun, so module-level globals in the script are re-created each
+# time and would not protect a concurrent load.
 if st.session_state.embeddings_model is None:
     with st.spinner("Loading embeddings model..."):
         try:
-            from sentence_transformers import SentenceTransformer
-
-            try:
-                st.session_state.embeddings_model = SentenceTransformer(EMBEDDING_MODEL_NAME)
-            except Exception:
-                # Some torch/transformers combinations try to load the
-                # checkpoint as meta tensors, which fails on aarch64.
-                # Retrying without the low-memory path loads it eagerly.
-                st.session_state.embeddings_model = SentenceTransformer(
-                    EMBEDDING_MODEL_NAME,
-                    model_kwargs={"low_cpu_mem_usage": False},
-                )
+            st.session_state.embeddings_model = load_embedding_model(EMBEDDING_MODEL_NAME)
             st.sidebar.success("✅ Embeddings model loaded")
+            # A repository may have been cloned while the model was still
+            # loading, in which case the indexing was skipped. Rerun so it
+            # happens now.
+            if st.session_state.repo_path and not st.session_state.repo_loaded:
+                st.rerun()
         except Exception as e:
             st.sidebar.error(f"Embeddings model load failed: {e}")
 
