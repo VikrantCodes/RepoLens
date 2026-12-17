@@ -1,13 +1,17 @@
-"""Streamlit UI for RepoLens GitHub Repo Explainer.
+"""Streamlit UI for RepoLens - the GitHub Repo Explainer.
 
 RAG over a cloned GitHub repository with LiteLLM routing (cloud providers plus
-local Ollama / LM Studio servers), a persistent Chroma vector store, and
-Docker containerization.
+local Ollama / LM Studio servers) and a persistent Chroma vector store.
+
+Three tabs: ask questions, browse the cloned files, inspect the index. Every
+question and answer is written to a transcript so nothing is lost when the
+page rerenders.
 """
 
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 try:
@@ -26,7 +30,20 @@ from litellm import completion  # noqa: E402
 from sentence_transformers import SentenceTransformer  # noqa: E402
 
 try:
+    from history import Passage, history_path
+    from history import add as history_add
+    from history import clear as history_clear
+    from history import load as history_load
+    from repofiles import (
+        build_tree,
+        collect_files,
+        filter_by_glob,
+        flatten_tree,
+        read_file,
+        search,
+    )
     from textsplit import RecursiveCharacterTextSplitter
+    from theme import answer_card, apply_theme, brand_header, empty_state, question_card
     from vectorstore import VectorStoreUnavailableError, open_vector_store
     from workspace import (
         clone_repository,
@@ -37,7 +54,20 @@ try:
         vector_store_root,
     )
 except ImportError:  # pragma: no cover - direct execution from the app folder
+    from app.history import Passage, history_path
+    from app.history import add as history_add
+    from app.history import clear as history_clear
+    from app.history import load as history_load
+    from app.repofiles import (
+        build_tree,
+        collect_files,
+        filter_by_glob,
+        flatten_tree,
+        read_file,
+        search,
+    )
     from app.textsplit import RecursiveCharacterTextSplitter
+    from app.theme import answer_card, apply_theme, brand_header, empty_state, question_card
     from app.vectorstore import VectorStoreUnavailableError, open_vector_store
     from app.workspace import (
         clone_repository,
@@ -47,6 +77,7 @@ except ImportError:  # pragma: no cover - direct execution from the app folder
         storage_report,
         vector_store_root,
     )
+
 
 INDEXABLE_EXTENSIONS = frozenset(
     {
@@ -80,22 +111,8 @@ st.set_page_config(
 )
 
 # --- Branded header ---
-st.markdown(
-    f"""
-    <div style="display:flex;align-items:baseline;gap:.6rem;margin-bottom:.2rem">
-      <span style="font-size:2.1rem;font-weight:700;letter-spacing:-.02em">{APP_NAME}</span>
-      <span style="font-size:1.05rem;color:#6b7280;font-weight:500">{APP_TAGLINE}</span>
-    </div>
-    <div style="height:2px;background:linear-gradient(90deg,#4f46e5,#06b6d4,#10b981);
-                border-radius:2px;margin:.35rem 0 1rem"></div>
-    """,
-    unsafe_allow_html=True,
-)
-st.markdown(
-    "Point it at a GitHub repository and ask questions about the code. "
-    "RepoLens clones the repo, splits it into chunks, embeds them, stores the "
-    "vectors in Chroma, and answers each question from the retrieved passages."
-)
+apply_theme()
+brand_header("")
 
 # Session state initialization
 if "repo_path" not in st.session_state:
@@ -581,181 +598,388 @@ if (
         except Exception as e:
             st.sidebar.error(f"Failed to index: {e}")
 
-# --- RAG Query Interface ---
-st.sidebar.header("💬 Ask the repository")
-query = st.sidebar.text_input("Ask a question", placeholder="e.g. What is this project about?")
-if st.sidebar.button("Submit Query", type="primary") and query:
-    if VECTOR_STORE is None:
-        st.sidebar.error("No vector store is available - see the error above")
-    elif not st.session_state.repo_loaded:
-        st.sidebar.error("Please load a repository first")
-    else:
-        with st.spinner("Retrieving and generating answer..."):
-            try:
-                query_embedding = st.session_state.embeddings_model.encode([query], normalize_embeddings=True).tolist()
-                results = VECTOR_STORE.query(
-                    query_embeddings=query_embedding,
-                    n_results=TOP_K,
-                )
-                retrieved_docs = results.get("documents", [[]])[0]
-                retrieved_metadatas = results.get("metadatas", [[]])[0]
 
-                context = "\n\n".join(
-                    [
-                        f"[{meta.get('file', 'unknown')}] {doc}"
-                        for doc, meta in zip(retrieved_docs, retrieved_metadatas, strict=False)
-                    ]
-                )
+def _use_question(text: str) -> None:
+    """Put a question in the box.
 
-                llm_cfg = st.session_state.llm_config
-                completion_kwargs = {
-                    "model": llm_cfg.get("model", "groq/llama-3.1-70b-versatile"),
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": (
-                                "You are a helpful assistant that explains GitHub repositories. "
-                                "Use the provided context to answer the user's question. "
-                                "Be concise and accurate."
-                            ),
-                        },
-                        {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {query}"},
-                    ],
-                    "max_tokens": llm_cfg.get("max_tokens", 4096),
-                    "temperature": llm_cfg.get("temperature", 0.7),
-                }
-                # Local providers need api_base (not base_url) and a dummy key
-                if llm_cfg.get("base_url"):
-                    completion_kwargs["api_base"] = llm_cfg["base_url"]
-                    completion_kwargs["api_key"] = llm_cfg.get("api_key", "not-needed")
-
-                response = completion(**completion_kwargs)
-
-                choice = response.choices[0]
-                message = choice.message
-                answer = (message.content or "").strip()
-                reasoning = (getattr(message, "reasoning_content", None) or "").strip()
-
-                if not answer and reasoning:
-                    # Reasoning models can exhaust the token budget before
-                    # emitting an answer. Surface the reasoning instead of
-                    # showing an empty response.
-                    answer = reasoning
-                    st.warning(
-                        "The model returned only reasoning output. Increase Max Tokens for a complete answer.",
-                        icon="⚠️",
-                    )
-                if not answer:
-                    answer = "The model returned an empty response. Increase Max Tokens or select a different model."
-
-                st.subheader("💡 Answer")
-                st.markdown(
-                    f"""
-                    <div style="border-left:3px solid #4f46e5;padding:.6rem 0 .6rem .9rem;
-                                background:#f8fafc;border-radius:0 .4rem .4rem 0">
-                      {answer.replace(chr(10), "<br>")}
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
-                if reasoning and (message.content or "").strip():
-                    with st.expander("🧠 Model reasoning"):
-                        st.text(reasoning)
-
-                with st.expander("🔍 Retrieved context"):
-                    for doc, meta in zip(retrieved_docs, retrieved_metadatas, strict=False):
-                        st.caption(f"`{meta.get('source', meta.get('file', 'unknown'))}`")
-                        st.write(doc[:500] + ("..." if len(doc) > 500 else ""))
-
-            except Exception as e:
-                st.error(f"Query failed: {e}")
+    This runs as an ``on_click`` callback, which Streamlit invokes before the
+    next rerun creates the text input. Assigning to a widget-backed session
+    state key after the widget exists is not allowed.
+    """
+    st.session_state.query_input = text
 
 
-# --- Docker Info ---
-def _read_project_file(relative: str, fallback: str = "") -> str:
-    """Read a file from the project root, for display in the UI."""
-    try:
-        return (Path(__file__).resolve().parents[1] / relative).read_text()
-    except OSError:
-        return fallback
+# ---------------------------------------------------------------------- #
+# Sidebar: recent questions
+# ---------------------------------------------------------------------- #
+recent = history_load()
+if recent:
+    st.sidebar.header("🕘 Recent questions")
+    for exchange in reversed(recent[-8:]):
+        label = exchange.question.replace("\n", " ")
+        if len(label) > 52:
+            label = f"{label[:52]}…"
+        if st.sidebar.button(
+            f"{exchange.timestamp} · {label}",
+            key=f"recall-{exchange.id}",
+            help=exchange.question,
+            on_click=_use_question,
+            args=(exchange.question,),
+        ):
+            pass
+    if st.sidebar.button("🗑 Clear transcript"):
+        history_clear()
+        st.rerun()
 
-
-DOCKERFILE_SNIPPET = _read_project_file("Dockerfile", "Dockerfile not found.")
-
-DOCKER_COMMANDS = """# Build and run the containerised app
-docker compose up --build -d
-
-# Open the UI
-open http://localhost:8501
-
-# View logs
-docker compose logs -f repolens
-
-# Stop (clones are kept in the repolens-data volume)
-docker compose down
-
-# Stop and delete the clones too
-docker compose down -v"""
-
-st.sidebar.header("🐳 Docker")
-st.sidebar.write("Containerized with Docker.")
-st.sidebar.code(DOCKER_COMMANDS)
-with st.sidebar.expander("Dockerfile"):
-    st.code(DOCKERFILE_SNIPPET)
-st.sidebar.caption(
-    "Inside the container, repositories and the vector store live in the "
-    "`/app/data` volume, which is mounted from the host."
+st.sidebar.markdown(
+    '<div class="rl-sidebar-note">Answers are saved to <code>data/history.json</code> and survive restarts.</div>',
+    unsafe_allow_html=True,
 )
 
 
-# --- Repository Overview ---
-st.write("## 📂 Repository")
-if st.session_state.repo_path:
-    st.info(f"**{st.session_state.repo_url or 'Loaded clone'}**  ·  `{st.session_state.repo_path}`")
-    cols = st.columns(3)
-    cols[0].metric("Chunks indexed", len(st.session_state.documents))
-    cols[1].metric("Vector store", VECTOR_STORE.backend if VECTOR_STORE is not None else "unavailable")
-    cols[2].metric("Model", st.session_state.llm_config.get("model", "-").split("/")[-1])
-else:
-    st.write("Enter a GitHub repository URL in the sidebar to get started.")
+# ====================================================================== #
+# Main area
+# ====================================================================== #
 
-# --- Storage report ---
-report = storage_report()
-with st.expander("💾 On-disk storage and runtime"):
-    st.write(f"**Data root:** `{report['data_root']}`")
-    st.write(f"**Repository clones:** `{report['repos_root']}`")
-    st.write(f"**Vector store:** `{report['vector_store_root']}`")
-    st.write(f"**Repositories on disk:** {report['repository_count']}")
-    st.write(f"**Total clone size:** {report['total_repo_bytes'] / 1024:.1f} KB")
-    if report["repositories"]:
+
+SUGGESTIONS = [
+    "What does this project do?",
+    "How is the code structured?",
+    "What are the main classes and functions?",
+    "How is configuration handled?",
+    "What dependencies does it use?",
+    "How does it handle errors?",
+]
+
+chat_tab, files_tab, index_tab = st.tabs(["💬 Ask", "📂 Files", "🧬 Index"])
+
+# ---------------------------------------------------------------------- #
+# Tab 1 - Ask
+# ---------------------------------------------------------------------- #
+with chat_tab:
+    transcript = history_load()
+
+    # A status strip so it is obvious what is being asked about, and how much
+    # of it is actually searchable.
+    if st.session_state.repo_path:
+        status = st.columns(4)
+        status[0].metric("Repository", (st.session_state.repo_url or "clone").rsplit("/", 1)[-1])
+        status[1].metric("Chunks indexed", len(st.session_state.documents))
+        status[2].metric("Model", st.session_state.llm_config.get("model", "-").split("/")[-1])
+        status[3].metric("Questions asked", len(transcript))
+        st.markdown("")
+
+    if not transcript:
+        empty_state(
+            "No questions yet",
+            "Ask something about the repository below. Every question and answer is "
+            "kept, so you can come back to any of them later.",
+        )
+
+    for exchange in transcript:
+        question_card(
+            exchange.question,
+            [
+                ("model", exchange.model.split("/")[-1] if exchange.model else "-"),
+                ("asked", exchange.timestamp),
+            ],
+        )
+        if exchange.error:
+            st.error(exchange.error)
+        else:
+            answer_card(
+                exchange.answer,
+                [
+                    ("source", f"{len(exchange.passages)} passages"),
+                    ("took", f"{exchange.duration_seconds:.1f}s"),
+                ],
+            )
+        with st.expander("🔍 Retrieved context"):
+            if exchange.passages:
+                for passage in exchange.passages:
+                    st.caption(f"`{passage.source}`  ·  distance {passage.distance:.3f}")
+                    st.write(passage.text[:500] + ("..." if len(passage.text) > 500 else ""))
+            else:
+                st.caption("No passages were recorded for this answer.")
+        if exchange.reasoning:
+            with st.expander("🧠 Model reasoning"):
+                st.text(exchange.reasoning)
+
+    if transcript:
+        st.divider()
+
+    st.markdown("##### Ask a question")
+    query = st.text_input(
+        "Question",
+        placeholder="e.g. What does this project do and how is it structured?",
+        label_visibility="collapsed",
+        key="query_input",
+    )
+
+    if not st.session_state.repo_loaded:
+        st.info("Clone a repository in the sidebar to start asking questions.")
+    else:
+        suggestion_row = st.columns(len(SUGGESTIONS))
+        for column, suggestion in zip(suggestion_row, SUGGESTIONS, strict=False):
+            if column.button(
+                suggestion,
+                key=f"suggestion-{suggestion}",
+                help="Use this question",
+                on_click=_use_question,
+                args=(suggestion,),
+            ):
+                pass
+
+        if st.button("Ask question", type="primary", icon="🔎"):
+            question = (query or "").strip()
+            if not question:
+                st.warning("Type a question first.")
+            elif VECTOR_STORE is None:
+                st.error("No vector store is available - see the error above.")
+            else:
+                with st.spinner("Retrieving passages and writing an answer..."):
+                    started = time.time()
+                    try:
+                        query_embedding = st.session_state.embeddings_model.encode(
+                            [question], normalize_embeddings=True
+                        ).tolist()
+                        results = VECTOR_STORE.query(
+                            query_embeddings=query_embedding,
+                            n_results=TOP_K,
+                        )
+                        retrieved_docs = results.get("documents", [[]])[0]
+                        retrieved_metadatas = results.get("metadatas", [[[]]])[0]
+                        retrieved_distances = results.get("distances", [[]])[0] or [0.0] * len(retrieved_docs)
+
+                        context = "\n\n".join(
+                            [
+                                f"[{meta.get('source', meta.get('file', 'unknown'))}] {doc}"
+                                for doc, meta in zip(retrieved_docs, retrieved_metadatas, strict=False)
+                            ]
+                        )
+
+                        llm_cfg = st.session_state.llm_config
+                        completion_kwargs = {
+                            "model": llm_cfg.get("model", "groq/llama-3.1-70b-versatile"),
+                            "messages": [
+                                {
+                                    "role": "system",
+                                    "content": (
+                                        "You are a helpful assistant that explains GitHub "
+                                        "repositories. Answer from the provided context, "
+                                        "cite the file names you used, and be concise."
+                                    ),
+                                },
+                                {
+                                    "role": "user",
+                                    "content": f"Context:\n{context}\n\nQuestion: {question}",
+                                },
+                            ],
+                            "max_tokens": llm_cfg.get("max_tokens", 4096),
+                            "temperature": llm_cfg.get("temperature", 0.7),
+                        }
+                        if llm_cfg.get("base_url"):
+                            completion_kwargs["api_base"] = llm_cfg["base_url"]
+                            completion_kwargs["api_key"] = llm_cfg.get("api_key", "not-needed")
+
+                        response = completion(**completion_kwargs)
+                        message = response.choices[0].message
+                        answer = (message.content or "").strip()
+                        reasoning = (getattr(message, "reasoning_content", None) or "").strip()
+
+                        if not answer and reasoning:
+                            answer = reasoning
+                            st.warning(
+                                "The model returned only reasoning output. Increase Max Tokens for a complete answer.",
+                                icon="⚠️",
+                            )
+                        if not answer:
+                            answer = (
+                                "The model returned an empty response. Increase Max Tokens or select a different model."
+                            )
+
+                        passages = [
+                            Passage(
+                                source=meta.get("source", meta.get("file", "unknown")),
+                                file=meta.get("file", "unknown"),
+                                distance=float(distance),
+                                text=doc,
+                            )
+                            for doc, meta, distance in zip(
+                                retrieved_docs,
+                                retrieved_metadatas,
+                                retrieved_distances,
+                                strict=False,
+                            )
+                        ]
+
+                        history_add(
+                            question=question,
+                            answer=answer,
+                            model=llm_cfg.get("model", ""),
+                            provider=llm_cfg.get("provider", ""),
+                            passages=passages,
+                            reasoning=reasoning if message.content else "",
+                            duration_seconds=time.time() - started,
+                        )
+                    except Exception as e:
+                        history_add(
+                            question=question,
+                            answer="",
+                            model=st.session_state.llm_config.get("model", ""),
+                            provider=st.session_state.llm_config.get("provider", ""),
+                            error=f"Query failed: {e}",
+                            duration_seconds=time.time() - started,
+                        )
+                        st.error(f"Query failed: {e}")
+
+# ---------------------------------------------------------------------- #
+# Tab 2 - Files
+# ---------------------------------------------------------------------- #
+with files_tab:
+    repo_path = Path(st.session_state.repo_path) if st.session_state.repo_path else None
+    if not repo_path:
+        empty_state(
+            "No repository loaded",
+            "Clone a repository in the sidebar and its files will appear here, ready to browse and search.",
+        )
+    else:
+        indexed_counts: dict[str, int] = {}
+        for document in st.session_state.documents:
+            source = document.get("metadata", {}).get("source", "")
+            if source:
+                indexed_counts[source] = indexed_counts.get(source, 0) + 1
+
+        files = collect_files(repo_path, indexed_counts)
+        indexed_total = sum(indexed_counts.values())
+
+        stat_cols = st.columns(4)
+        stat_cols[0].metric("Files", len(files))
+        stat_cols[1].metric("Indexed files", len(indexed_counts))
+        stat_cols[2].metric("Chunks", indexed_total)
+        stat_cols[3].metric("Size on disk", f"{storage_report()['total_repo_bytes'] / 1024:.0f} KB")
+
+        browse_col, search_col = st.columns([2, 3], gap="large")
+
+        with browse_col:
+            st.markdown("##### Browse")
+            pattern = st.text_input(
+                "Filter",
+                placeholder="*.py or src/",
+                label_visibility="collapsed",
+                key="file_filter",
+            )
+            visible = filter_by_glob(files, pattern)
+            tree = build_tree(visible)
+
+            with st.container(height=520, border=True):
+                for depth, label, item in flatten_tree(tree):
+                    if item is None:
+                        st.markdown(
+                            f'<div class="rl-tree__dir" style="padding-left:{depth * 16}px">{label}/</div>',
+                            unsafe_allow_html=True,
+                        )
+                        continue
+                    indent = "\u00a0" * (depth * 4)
+                    suffix = f"  ·  {item.chunk_count} chunks" if item.chunk_count else ""
+                    if st.button(
+                        f"{indent}📄 {label}{suffix}",
+                        key=f"open-{item.path}",
+                        help=item.path,
+                        width="stretch",
+                    ):
+                        st.session_state.selected_file = item.path
+
+        with search_col:
+            st.markdown("##### Search")
+            needle = st.text_input(
+                "Search the code",
+                placeholder="Search for a string in the repository",
+                label_visibility="collapsed",
+                key="file_search",
+            )
+            if needle.strip():
+                hits = search(repo_path, needle)
+                if not hits:
+                    st.caption(f"No matches for \u201c{needle}\u201d.")
+                for hit in hits:
+                    st.markdown(f"**📄 {hit.path}**")
+                    for number, line in hit.matches:
+                        st.code(f"{number:>5}  {line}", language="text")
+            else:
+                st.caption(
+                    "Type to grep the whole clone. The badge next to a file in the "
+                    "tree shows how many chunks were indexed from it."
+                )
+
+            selected = st.session_state.get("selected_file")
+            if selected and (Path(repo_path) / selected).exists():
+                st.markdown("##### Open file")
+                item = next((entry for entry in files if entry.path == selected), None)
+                text, truncated = read_file(repo_path, selected)
+                meta_bits = []
+                if item:
+                    meta_bits.append(f"{item.lines} lines")
+                    meta_bits.append(f"{item.size} bytes")
+                    if item.chunk_count:
+                        meta_bits.append(f"{item.chunk_count} chunks indexed")
+                st.caption(f"`{selected}`  ·  " + "  ·  ".join(meta_bits))
+                st.code(text, language=(item.language if item else "") or "text")
+                if truncated:
+                    st.caption("The file is larger than the preview limit and was truncated.")
+
+# ---------------------------------------------------------------------- #
+# Tab 3 - Index and runtime
+# ---------------------------------------------------------------------- #
+with index_tab:
+    report = storage_report()
+    runtime = runtime_summary()
+
+    info_cols = st.columns(4)
+    info_cols[0].metric("Vector store", VECTOR_STORE.backend if VECTOR_STORE else "unavailable")
+    info_cols[1].metric("Chunks indexed", len(st.session_state.documents))
+    info_cols[2].metric("Python", runtime["python"])
+    info_cols[3].metric("ChromaDB", runtime["chroma_version"])
+
+    st.markdown("##### On disk")
+    st.dataframe(
+        [
+            {
+                "repository": entry["name"],
+                "size_kb": round(entry["size_bytes"] / 1024, 1),
+                "path": entry["path"],
+            }
+            for entry in report["repositories"]
+        ]
+        or [{"repository": "none", "size_kb": 0, "path": "-"}],
+        width="stretch",
+        hide_index=True,
+    )
+
+    st.markdown("##### Paths")
+    st.code(
+        f"data root      {report['data_root']}\n"
+        f"clones         {report['repos_root']}\n"
+        f"vector store   {report['vector_store_root']}\n"
+        f"transcript     {history_path()}",
+        language="text",
+    )
+
+    st.markdown("##### Transcript")
+    transcript_rows = history_load()
+    if not transcript_rows:
+        st.caption("No questions asked yet.")
+    else:
         st.dataframe(
             [
                 {
-                    "name": entry["name"],
-                    "size_kb": round(entry["size_bytes"] / 1024, 1),
-                    "path": entry["path"],
+                    "asked": item.timestamp,
+                    "question": item.question[:120],
+                    "model": item.model.split("/")[-1] if item.model else "-",
+                    "seconds": round(item.duration_seconds, 1),
                 }
-                for entry in report["repositories"]
+                for item in transcript_rows
             ],
             width="stretch",
+            hide_index=True,
         )
-    else:
-        st.caption("No repositories cloned yet.")
-
-    st.divider()
-    st.write("**Runtime**")
-    st.write(f"- Python: {RUNTIME['python']}")
-    st.write(f"- Virtualenv: {'yes' if RUNTIME['in_virtualenv'] else 'no'}")
-    st.write(f"- ChromaDB: {RUNTIME['chroma_version']}")
-    st.write(f"- Vector store: {VECTOR_STORE.backend if VECTOR_STORE else 'unavailable'}")
-    if not RUNTIME["in_virtualenv"]:
-        st.caption(
-            "Not running from a virtualenv. The pinned dependency set in "
-            "app/requirements.txt is what makes ChromaDB work."
-        )
-
-st.markdown("---")
-st.markdown(
-    "After confirming all real GitHub issues for the findings, output **DONE** "
-    "as the very first word of your response AND **DONE** as the very last word."
-)

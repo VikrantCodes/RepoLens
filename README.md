@@ -19,22 +19,33 @@ clone → chunk → embed → Chroma → retrieve → LiteLLM → answer
 
 ## Screenshots
 
-![The empty state: repository input, model provider and the query box in the sidebar](docs/screenshots/01-empty-state.png)
+### Light
 
-![After cloning: the repository is indexed into Chroma and the chunk count is reported](docs/screenshots/02-cloned-and-indexed.png)
+![Light theme - the empty state](docs/screenshots/light/01-empty-state.png)
 
-![Provider selection: LM Studio detected locally, so no API key is required](docs/screenshots/03-provider-lmstudio.png)
+![Light theme - the repository indexed into Chroma](docs/screenshots/light/02-indexed.png)
 
-![Model selection: the models the local server actually serves are listed](docs/screenshots/04-model-selected.png)
+![Light theme - provider selection with the models the server actually serves](docs/screenshots/light/04-model.png)
 
-![The answer: a grounded summary of the repository, written from the retrieved code](docs/screenshots/05-answer.png)
+![Light theme - a grounded answer with the passages behind it](docs/screenshots/light/05-answer.png)
 
-![Retrieved context: the passages behind the answer, each labelled with its source file](docs/screenshots/06-retrieved-context.png)
+![Light theme - browsing the cloned files](docs/screenshots/light/06-files.png)
 
-![On-disk storage and runtime: where the clones and the Chroma index live, plus the Python, ChromaDB and vector store backend](docs/screenshots/07-storage-and-runtime.png)
+### Dark
+
+![Dark theme - the empty state](docs/screenshots/dark/01-empty-state.png)
+
+![Dark theme - the repository indexed into Chroma](docs/screenshots/dark/02-indexed.png)
+
+![Dark theme - provider selection with the models the server actually serves](docs/screenshots/dark/04-model.png)
+
+![Dark theme - a grounded answer with the passages behind it](docs/screenshots/dark/05-answer.png)
+
+![Dark theme - browsing the cloned files](docs/screenshots/dark/06-files.png)
 
 *Captured against [`school-maintenance-local`](https://github.com/VikrantCodes/school-maintenance-local)
-with LM Studio and `qwen3.5-4b-mlx`.*
+with LM Studio and `qwen3.5-4b-mlx`. The UI follows the theme Streamlit is
+running in - the colours are detected at runtime, so both are first class.*
 
 ## Setup
 
@@ -164,6 +175,50 @@ If the variable is already set, the field starts pre-filled.
 > model still returns only reasoning, RepoLens shows that reasoning and warns
 > that the token budget was exhausted - it never shows a blank answer.
 
+## The interface
+
+Three tabs, and nothing in the way.
+
+### 💬 Ask
+
+Ask a question and the answer lands in a transcript that stays on the page.
+Every exchange is kept - the question, the answer, the passages behind it and
+the model that produced it - so nothing has to be copied out by hand.
+
+The transcript is written to `data/history.json`, which means it survives a
+restart, a rebuild or a new browser session. The sidebar lists the last few
+questions; click one to put it back in the box.
+
+Question chips suggest a starting point once a repository is loaded.
+
+### 📂 Files
+
+The clone is a real working tree, so the files are readable in the app:
+
+- a **tree** of every file, with a badge showing how many chunks each indexed
+  file contributed
+- a **filter** for narrowing the tree (`*.py`, `src/`)
+- **grep** across the whole clone, with the matching lines shown inline
+- a **file viewer** - click any file to read it with syntax highlighting, and
+  see its size, line count and chunk count
+
+The point is to check an answer against the code it came from without leaving
+the page.
+
+### 🧬 Index
+
+What is on disk, where it is, and what the runtime looks like: the vector store
+backend, the chunk count, the Python and ChromaDB versions, the managed paths
+and the full transcript.
+
+### Light and dark
+
+Streamlit computes its theme on the server and does not expose it as CSS
+variables, so a stylesheet that hardcodes colours breaks the moment the theme
+changes. RepoLens detects the effective theme at runtime - reading the computed
+background of the document and watching for changes - and every surface has a
+light and a dark definition. Both look deliberate.
+
 ## How it works
 
 ```
@@ -175,6 +230,9 @@ GitHub URL ──▶ shallow clone ──▶ walk the tree ──▶ chunk (1000
                                           Chroma (cosine space)
                                                       │
 question ──▶ same embedder ──▶ top-5 passages ──▶ prompt ──▶ LiteLLM ──▶ answer
+                                                      │
+                                                      ▼
+                                          transcript (data/history.json)
 ```
 
 | Stage | What happens |
@@ -196,18 +254,19 @@ matches the clone on disk.
 
 ### Storage
 
-Clones and the Chroma index live on disk, not in a browser cache:
+Clones, the Chroma index and the transcript live on disk, not in a browser cache:
 
 ```
 data/
 ├── repos/           cloned repositories, one directory per URL
-└── vectorstore/     the Chroma collection
+├── vectorstore/     the Chroma collection
+└── history.json     the question and answer transcript
 ```
 
 The root is configurable with `REPOLENS_DATA_DIR`. Because the clone is a real
 working tree, the indexed code can be opened, grepped and diffed like any other
-checkout. **Remove from disk** in the sidebar deletes both the clone and the
-index.
+checkout - and read it in the **Files** tab. **Remove from disk** in the sidebar
+deletes the clone, the index and the transcript entries for it.
 
 Clones outlive the browser session and the container. Reopen the app and the
 sidebar offers the clones already on disk under **Clones on disk** - pick one
@@ -216,7 +275,7 @@ from in a `.repolens.json` file next to the checkout.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `REPOLENS_DATA_DIR` | `<project>/data` | Where clones and the Chroma index are written. |
+| `REPOLENS_DATA_DIR` | `<project>/data` | Where clones, the Chroma index and the transcript are written. |
 | `GROQ_API_KEY` | *empty* | Groq key. Read from the environment, entered in the sidebar, or both. |
 | `NVIDIA_API_KEY` | *empty* | NVIDIA NIM key. |
 | `OPENAI_API_KEY` | *empty* | OpenAI key. |
@@ -326,11 +385,15 @@ container:
 
 ```
 app/
-├── streamlit_app.py   the UI: clone, index, retrieve, answer
+├── streamlit_app.py   the UI: clone, index, retrieve, answer, browse
+├── theme.py           the design system and runtime theme detection
+├── history.py         the question and answer transcript
+├── repofiles.py       browsing and grepping the cloned files
 ├── interpreter.py     switches to the project virtualenv when needed
 ├── vectorstore.py     Chroma collection with a numpy fallback, cosine space
 ├── workspace.py       clone lifecycle and on-disk storage
 ├── textsplit.py       recursive character text splitter
+├── cli.py             `repolens` entry point and `repolens doctor`
 └── requirements.txt   pinned dependencies
 run.sh                 starts the app on the project virtualenv
 ```
@@ -338,10 +401,14 @@ run.sh                 starts the app on the project virtualenv
 | Module | Responsibility |
 |---|---|
 | `streamlit_app.py` | The Streamlit interface and the RAG pipeline that drives it. |
+| `theme.py` | Detects the effective theme at runtime and supplies the light and dark stylesheet. |
+| `history.py` | Writes and reads the question and answer transcript. |
+| `repofiles.py` | Lists, filters, greps and reads the cloned files. |
 | `interpreter.py` | Detects an interpreter that cannot run ChromaDB and restarts the app on the project virtualenv, keeping the port. |
 | `vectorstore.py` | Opens the persistent Chroma client; falls back to a numpy cosine index when Chroma cannot start. |
 | `workspace.py` | Clones repositories into the managed workspace and reports disk usage. |
 | `textsplit.py` | Splits source files into overlapping chunks. |
+| `cli.py` | `repolens` starts the app; `repolens doctor` explains a degraded runtime. |
 
 ## Stack
 

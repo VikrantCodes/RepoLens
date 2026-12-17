@@ -35,6 +35,8 @@ secrets.yaml
 secrets.yml
 /.idea
 
-# RepoLens managed workspace — cloned repositories and persisted Chroma index
+# RepoLens managed workspace — cloned repositories, Chroma index and transcript
 /data/repos/
 /data/vectorstore/
+/data/history.json
+/data/*.tmp

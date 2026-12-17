@@ -30,7 +30,8 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
         "torch>=2.4,<2.16" \
     && pip install --no-cache-dir -r requirements.txt
 
-COPY app/streamlit_app.py app/workspace.py app/vectorstore.py app/textsplit.py app/interpreter.py ./
+COPY app/streamlit_app.py app/workspace.py app/vectorstore.py app/textsplit.py \
+     app/interpreter.py app/theme.py app/history.py app/repofiles.py app/cli.py ./
 
 # Run as a non-root user with a writable data directory for clones and index.
 RUN useradd --create-home --uid 10001 repolens \
