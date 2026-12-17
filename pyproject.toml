@@ -1,0 +1,71 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "repolens"
+version = "1.0.0"
+description = "GitHub Repo Explainer. RAG over a cloned GitHub repository with LiteLLM routing, a Chroma vector store and a Streamlit UI."
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = { text = "Apache-2.0" }
+authors = [{ name = "VikrantCodes" }]
+keywords = [
+    "rag",
+    "retrieval-augmented-generation",
+    "github",
+    "chroma",
+    "chromadb",
+    "litellm",
+    "streamlit",
+    "ollama",
+    "lm-studio",
+    "code-explainer",
+    "semantic-search",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Framework :: Streamlit",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Documentation",
+    "Topic :: Utilities",
+]
+dependencies = [
+    "pydantic>=2.0,<2.11",
+    "litellm>=1.60,<1.64",
+    "chromadb>=0.6,<1.6",
+    "streamlit>=1.40,<2",
+    "sentence-transformers>=3.0,<7",
+    "transformers>=4.44,<5",
+    "torch>=2.4",
+    "numpy>=1.26,<3",
+    "pandas>=2.2,<3",
+    "requests>=2.32",
+    "gitpython>=3.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "ruff"]
+
+[project.urls]
+Homepage = "https://github.com/VikrantCodes/RepoLens"
+Repository = "https://github.com/VikrantCodes/RepoLens"
+Issues = "https://github.com/VikrantCodes/RepoLens/issues"
+
+[project.scripts]
+repolens = "app.cli:main"
+
+[tool.setuptools]
+packages = ["app"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "A", "SIM"]

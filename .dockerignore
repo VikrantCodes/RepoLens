@@ -1,0 +1,28 @@
+# Keep the build context small: the virtualenv, the managed workspace and the
+# git history are all large and none of them belong in the image.
+.venv/
+venv/
+.git/
+.gitignore
+
+# Managed workspace - cloned repositories and the Chroma index
+data/
+**/data/repos/
+**/data/vectorstore/
+
+# Python build artefacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+
+# Local config and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key

@@ -1,0 +1,48 @@
+services:
+  repolens:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: repolens:latest
+    container_name: repolens
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    volumes:
+      # Managed workspace: cloned repositories and the persisted Chroma index.
+      # Both survive `docker compose down` and image rebuilds.
+      - repolens-data:/app/data
+      # Optional: keep the embedding model on the host so the first run is
+      # not a multi-gigabyte download inside the container.
+      - huggingface-cache:/home/repolens/.cache/huggingface
+    environment:
+      REPOLENS_DATA_DIR: /app/data
+      # Pin the provider, model and endpoint so the instance opens on the
+      # right configuration instead of asking for a click. Omit REPOLENS_PROVIDER
+      # to leave the choice in the sidebar.
+      REPOLENS_PROVIDER: "${REPOLENS_PROVIDER:-}"
+      REPOLENS_MODEL: "${REPOLENS_MODEL:-}"
+      REPOLENS_BASE_URL: "${REPOLENS_BASE_URL:-}"
+      REPOLENS_TEMPERATURE: "${REPOLENS_TEMPERATURE:-0.7}"
+      REPOLENS_MAX_TOKENS: "${REPOLENS_MAX_TOKENS:-4096}"
+      # Cloud provider keys. Leave unset to use only local providers.
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      NVIDIA_API_KEY: "${NVIDIA_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      TOGETHER_API_KEY: "${TOGETHER_API_KEY:-}"
+    # Reach local Ollama / LM Studio servers running on the host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  repolens-data:
+    name: repolens-data
+  huggingface-cache:
+    name: repolens-huggingface

@@ -1,0 +1,24 @@
+# RepoLens GitHub Repo Explainer - runtime dependencies.
+#
+# The pins below are deliberate. They keep pydantic, LiteLLM and ChromaDB
+# mutually compatible:
+#
+#   pydantic < 2.11  - ChromaDB 1.5 imports `BaseSettings` from pydantic;
+#                      pydantic moved it to `pydantic-settings` in 2.11.
+#   litellm < 1.64   - newer LiteLLM uses `typing_extensions.ReadOnly`, which
+#                      pydantic 2.10 cannot model.
+#   chromadb < 1.6   - the on-disk index format is version specific.
+#   torch < 2.16     - torch 2.16 loads SentenceTransformer checkpoints as
+#                      meta tensors on aarch64 and fails with "Cannot copy out
+#                      of meta tensor".
+pydantic>=2.0,<2.11
+litellm>=1.60,<1.64
+chromadb>=0.6,<1.6
+torch>=2.4,<2.16
+streamlit>=1.40,<2
+sentence-transformers>=3.0,<7
+transformers>=4.44,<5
+numpy>=1.26,<3
+pandas>=2.2,<3
+requests>=2.32
+gitpython>=3.1

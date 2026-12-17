@@ -1,0 +1,40 @@
+logs/
+*.tmp
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# Sensitive files — prevent accidental secret commits
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.pfx
+key.properties
+google-services.json
+GoogleService-Info.plist
+credentials.json
+secrets.yaml
+secrets.yml
+/.idea
+
+# RepoLens managed workspace — cloned repositories and persisted Chroma index
+/data/repos/
+/data/vectorstore/

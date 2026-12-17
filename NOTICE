@@ -1,0 +1,14 @@
+RepoLens - GitHub Repo Explainer
+Copyright 2026 VikrantCodes
+
+This product includes software developed as the RepoLens GitHub Repo Explainer.
+
+Licensed under the Apache License, Version 2.0.
+
+The `app/` directory contains the GitHub Repo Explainer: a retrieval-augmented
+generation pipeline that clones a GitHub repository, chunks and embeds its
+source files, stores the vectors in a Chroma collection, and answers questions
+about the code through LiteLLM.
+
+Third-party dependencies are distributed under their own licenses; see
+`app/requirements.txt` for the pinned versions.
