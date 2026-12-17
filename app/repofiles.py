@@ -14,6 +14,9 @@ from pathlib import Path
 MAX_VIEW_BYTES = 400_000
 BINARY_SNIFF_BYTES = 8_192
 
+IMAGE_EXTENSIONS = frozenset({".bmp", ".gif", ".jpeg", ".jpg", ".png", ".webp"})
+SVG_EXTENSIONS = frozenset({".svg"})
+
 TEXT_EXTENSIONS = frozenset(
     {
         ".css",
@@ -56,6 +59,17 @@ class RepoFile:
     lines: int = 0
     preview: str = ""
     matches: list[tuple[int, str]] = field(default_factory=list)
+    kind: str = "text"
+
+    @property
+    def is_image(self) -> bool:
+        """True for raster images, which are previewed rather than read."""
+        return self.kind == "image"
+
+    @property
+    def is_binary(self) -> bool:
+        """True for files that are neither text nor an image."""
+        return self.kind == "binary"
 
 
 LANGUAGE_BY_EXTENSION = {
@@ -123,6 +137,18 @@ def _matches_in(path: Path, needle: str, limit: int = 8) -> list[tuple[int, str]
     return found
 
 
+def classify(path: Path) -> str:
+    """Return "image", "text" or "binary" for a file."""
+    extension = path.suffix.lower()
+    if extension in IMAGE_EXTENSIONS:
+        return "image"
+    if extension in SVG_EXTENSIONS:
+        return "text"
+    if extension in TEXT_EXTENSIONS and not _is_binary(path):
+        return "text"
+    return "binary"
+
+
 def collect_files(root: Path | str, indexed: dict[str, int] | None = None) -> list[RepoFile]:
     """List every readable file in the clone.
 
@@ -146,7 +172,8 @@ def collect_files(root: Path | str, indexed: dict[str, int] | None = None) -> li
         except OSError:
             continue
         extension = path.suffix.lower()
-        readable = extension in TEXT_EXTENSIONS and not _is_binary(path)
+        kind = classify(path)
+        readable = kind == "text"
         files.append(
             RepoFile(
                 path=relative,
@@ -155,9 +182,19 @@ def collect_files(root: Path | str, indexed: dict[str, int] | None = None) -> li
                 chunk_count=indexed.get(relative, 0),
                 language=LANGUAGE_BY_EXTENSION.get(extension, "") if readable else "",
                 lines=_count_lines(path) if readable else 0,
+                kind=kind,
             )
         )
     return files
+
+
+def read_bytes(root: Path | str, relative: str, max_bytes: int = MAX_VIEW_BYTES) -> bytes:
+    """Read a file as bytes, for previewing an image."""
+    try:
+        raw = (Path(root) / relative).read_bytes()
+    except OSError:
+        return b""
+    return raw[:max_bytes]
 
 
 def read_file(root: Path | str, relative: str, max_bytes: int = MAX_VIEW_BYTES) -> tuple[str, bool]:
@@ -244,7 +281,8 @@ def flatten_tree(tree: dict, depth: int = 0) -> list[tuple[int, str, RepoFile | 
         rows.extend(flatten_tree(tree[name], depth + 1))
 
     for item in entries:
-        rows.append((depth, item.path.rsplit("/", 1)[-1], item))
+        icon = {"image": "🖼️", "binary": "⬛"}.get(item.kind, "📄")
+        rows.append((depth, f"{icon} {item.path.rsplit('/', 1)[-1]}", item))
     return rows
 
 

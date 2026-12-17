@@ -141,43 +141,59 @@ iframe[title="repolens-theme-detector"] {
 }
 
 /* ---------------- Cards ---------------- */
-.rl-card {
+/* The transcript cards are Streamlit bordered containers, so the markdown
+   inside them is rendered by Streamlit rather than injected as HTML. */
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.rl-card__label) {
   background: var(--rl-surface);
-  border: 1px solid var(--rl-border);
+  border-color: var(--rl-border);
   border-radius: 0.7rem;
-  padding: 1rem 1.15rem;
-  margin-bottom: 0.85rem;
   box-shadow: var(--rl-shadow);
-  color: var(--rl-text);
+  padding: 0.9rem 1.05rem;
 }
-.rl-card--answer {
-  border-left: 4px solid var(--rl-accent);
-  background: var(--rl-surface);
-}
-.rl-card--question {
-  border-left: 4px solid var(--rl-border-strong);
-  background: var(--rl-surface-2);
-}
-.rl-card__label {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--rl-text-muted);
-  margin-bottom: 0.4rem;
-}
-.rl-card__body {
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.rl-card__label) .stMarkdown p {
   font-size: 0.95rem;
   line-height: 1.65;
   color: var(--rl-text);
-  word-wrap: break-word;
 }
-.rl-card__body p { margin: 0 0 0.6rem 0; }
-.rl-card__body p:last-child { margin-bottom: 0; }
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.rl-card__label) table {
+  font-size: 0.86rem;
+  width: 100%;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.rl-card__label) th {
+  text-align: left;
+  color: var(--rl-text);
+  border-bottom: 1px solid var(--rl-border-strong);
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.rl-card__label) td {
+  border-bottom: 1px solid var(--rl-border);
+  vertical-align: top;
+}
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.rl-card__label) code {
+  background: var(--rl-accent-soft);
+  color: var(--rl-accent);
+}
+/* The answer card carries an accent rule on the left. */
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.rl-card__label)
+  > div:first-child {
+  border-left: 4px solid var(--rl-accent);
+  padding-left: 0.85rem;
+  margin-left: -0.85rem;
+}
+
+.rl-card__label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--rl-text-muted);
+  margin-bottom: 0.45rem;
+}
 .rl-card__meta {
   font-size: 0.78rem;
   color: var(--rl-text-muted);
-  margin-top: 0.6rem;
+  margin-top: 0.7rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--rl-border);
   display: flex;
   flex-wrap: wrap;
   gap: 0.9rem;
@@ -360,42 +376,57 @@ def brand_header(lede: str) -> None:
         st.markdown(f'<div class="repolens-lede">{lede}</div>', unsafe_allow_html=True)
 
 
-def answer_card(answer: str, meta: list[tuple[str, str]] | None = None) -> None:
-    """Render an answer inside a themed card."""
-    rendered = answer.replace("\n", "<br>")
-    meta_html = ""
-    if meta:
-        chips = "".join(f"<span><code>{label}</code> {value}</span>" for label, value in meta)
-        meta_html = f'<div class="rl-card__meta">{chips}</div>'
-    st.markdown(
-        f"""
-        <div class="rl-card rl-card--answer">
-          <div class="rl-card__label">Answer</div>
-          <div class="rl-card__body">{rendered}</div>
-          {meta_html}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+def answer_card(
+    answer: str,
+    meta: list[tuple[str, str]] | None = None,
+    key: str = "rl-answer",
+) -> None:
+    """Render an answer inside a themed card.
+
+    The answer is handed to Streamlit's markdown renderer rather than injected
+    as HTML, so tables, lists, headings and code blocks in the model's reply
+    are formatted the way the model wrote them.
+    """
+    with st.container(border=True, key=key):
+        st.markdown('<div class="rl-card__label">Answer</div>', unsafe_allow_html=True)
+        st.markdown(answer)
+        if meta:
+            st.markdown(_meta_html(meta), unsafe_allow_html=True)
 
 
-def question_card(question: str, meta: list[tuple[str, str]] | None = None) -> None:
+def question_card(
+    question: str,
+    meta: list[tuple[str, str]] | None = None,
+    key: str = "rl-question",
+) -> None:
     """Render a question inside a themed card."""
-    rendered = question.replace("\n", "<br>")
-    meta_html = ""
-    if meta:
-        chips = "".join(f"<span><code>{label}</code> {value}</span>" for label, value in meta)
-        meta_html = f'<div class="rl-card__meta">{chips}</div>'
-    st.markdown(
-        f"""
-        <div class="rl-card rl-card--question">
-          <div class="rl-card__label">Question</div>
-          <div class="rl-card__body">{rendered}</div>
-          {meta_html}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    with st.container(border=True, key=key):
+        st.markdown('<div class="rl-card__label">Question</div>', unsafe_allow_html=True)
+        st.markdown(question)
+        if meta:
+            st.markdown(_meta_html(meta), unsafe_allow_html=True)
+
+
+def _meta_html(meta: list[tuple[str, str]]) -> str:
+    """Render the small label/value chips under a card."""
+    chips = "".join(f"<span><code>{label}</code> {value}</span>" for label, value in meta)
+    return f'<div class="rl-card__meta">{chips}</div>'
+
+
+def transcript_entry(
+    question: str,
+    answer: str,
+    question_meta: list[tuple[str, str]] | None = None,
+    answer_meta: list[tuple[str, str]] | None = None,
+    error: str = "",
+    key: str = "rl-entry",
+) -> None:
+    """Render one question and its answer as a transcript entry."""
+    question_card(question, question_meta, key=f"{key}-q")
+    if error:
+        st.error(error)
+    elif answer:
+        answer_card(answer, answer_meta, key=f"{key}-a")
 
 
 def empty_state(title: str, body: str) -> None:

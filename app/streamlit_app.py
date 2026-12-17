@@ -39,11 +39,13 @@ try:
         collect_files,
         filter_by_glob,
         flatten_tree,
+        read_bytes,
         read_file,
         search,
     )
+    from routing import provider_label, resolve_provider
     from textsplit import RecursiveCharacterTextSplitter
-    from theme import answer_card, apply_theme, brand_header, empty_state, question_card
+    from theme import apply_theme, brand_header, empty_state, transcript_entry
     from vectorstore import VectorStoreUnavailableError, open_vector_store
     from workspace import (
         clone_repository,
@@ -63,11 +65,13 @@ except ImportError:  # pragma: no cover - direct execution from the app folder
         collect_files,
         filter_by_glob,
         flatten_tree,
+        read_bytes,
         read_file,
         search,
     )
+    from app.routing import provider_label, resolve_provider
     from app.textsplit import RecursiveCharacterTextSplitter
-    from app.theme import answer_card, apply_theme, brand_header, empty_state, question_card
+    from app.theme import apply_theme, brand_header, empty_state, transcript_entry
     from app.vectorstore import VectorStoreUnavailableError, open_vector_store
     from app.workspace import (
         clone_repository,
@@ -211,6 +215,16 @@ def get_text_splitter():
     return st.session_state.text_splitter
 
 
+def _is_ignored(path: Path) -> bool:
+    """Skip files that should not be indexed.
+
+    Dotfiles and dot-directories are skipped: they hold tool state, not code.
+    RepoLens writes its own ``.repolens.json`` next to each clone, and
+    indexing that would put metadata about the clone into the answers.
+    """
+    return any(part.startswith(".") for part in path.parts)
+
+
 # --- Provider Configuration Helpers ---
 def fetch_ollama_models(base_url="http://localhost:11434"):
     """Fetch available models from an Ollama server."""
@@ -268,9 +282,11 @@ PROVIDER_CONFIGS = {
     },
     "NVIDIA NIM": {
         "type": "cloud",
-        "default_model": "nvidia/llama-3.1-70b-instruct",
+        # LiteLLM's NVIDIA NIM provider is `nvidia_nim`, not `nvidia`.
+        "default_model": "nvidia_nim/meta/llama-3.1-70b-instruct",
         "env_var": "NVIDIA_API_KEY",
-        "description": "NVIDIA optimized models",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "description": "NVIDIA NIM hosted models (integrate.api.nvidia.com)",
     },
     "OpenAI": {
         "type": "cloud",
@@ -343,7 +359,7 @@ ENV_MODEL = os.environ.get("REPOLENS_MODEL", "").strip()
 ENV_BASE_URL = os.environ.get("REPOLENS_BASE_URL", "").strip()
 
 if "llm_config" not in st.session_state:
-    initial_provider = ENV_PROVIDER if ENV_PROVIDER in PROVIDER_CONFIGS else "Groq (Free)"
+    initial_provider = ENV_PROVIDER if ENV_PROVIDER in PROVIDER_CONFIGS else "LM Studio (Local)"
     initial_config = PROVIDER_CONFIGS[initial_provider]
     if ENV_MODEL:
         initial_model = ENV_MODEL
@@ -370,7 +386,7 @@ st.sidebar.header("🧠 Model provider")
 provider = st.sidebar.selectbox(
     "Provider",
     options=list(PROVIDER_CONFIGS.keys()),
-    index=list(PROVIDER_CONFIGS.keys()).index(st.session_state.llm_config.get("provider", "Groq (Free)")),
+    index=list(PROVIDER_CONFIGS.keys()).index(st.session_state.llm_config.get("provider", "LM Studio (Local)")),
     help="Select LLM provider. Free options: Groq, NVIDIA NIM, Local (Ollama/LM Studio)",
 )
 
@@ -444,8 +460,22 @@ else:
         help="LiteLLM model string (e.g., groq/llama-3.1-70b-versatile, ollama/qwen2.5:0.5b)",
     )
     st.session_state.llm_config["model"] = model
-    if provider == "Ollama (Local)" or provider == "LM Studio (Local)":
-        st.sidebar.caption("⚠️ No models found - start the server and reload")
+    if provider in ("Ollama (Local)", "LM Studio (Local)"):
+        st.sidebar.caption("⚠️ No models found - start the server and press Refresh")
+
+# Show where LiteLLM will actually send the request, and flag a model string
+# it cannot route before a query is sent.
+ROUTE = resolve_provider(
+    st.session_state.llm_config.get("model", ""),
+    api_base=st.session_state.llm_config.get("base_url") or "",
+)
+if ROUTE.ok:
+    st.sidebar.caption(
+        f"Routes via LiteLLM → **{provider_label(ROUTE.provider)}**"
+        + (f"  ·  `{ROUTE.api_base}`" if ROUTE.api_base else "")
+    )
+else:
+    st.sidebar.error(f"LiteLLM cannot route this model: {ROUTE.error}")
 
 # API Key input for cloud providers
 env_var = config.get("env_var", "")
@@ -560,7 +590,7 @@ if (
                 for fname in files:
                     fpath = Path(root) / fname
                     try:
-                        if fpath.suffix in INDEXABLE_EXTENSIONS:
+                        if fpath.suffix in INDEXABLE_EXTENSIONS and not _is_ignored(fpath):
                             content = fpath.read_text(encoding="utf-8", errors="replace")
                             chunks = text_splitter.split_text(content)
                             for i, chunk in enumerate(chunks):
@@ -677,30 +707,28 @@ with chat_tab:
         )
 
     for exchange in transcript:
-        question_card(
-            exchange.question,
-            [
+        transcript_entry(
+            question=exchange.question,
+            answer=exchange.answer,
+            question_meta=[
                 ("model", exchange.model.split("/")[-1] if exchange.model else "-"),
                 ("asked", exchange.timestamp),
             ],
+            answer_meta=[
+                ("source", f"{len(exchange.passages)} passages"),
+                ("took", f"{exchange.duration_seconds:.1f}s"),
+            ],
+            error=exchange.error,
+            key=f"rl-{exchange.id}",
         )
-        if exchange.error:
-            st.error(exchange.error)
-        else:
-            answer_card(
-                exchange.answer,
-                [
-                    ("source", f"{len(exchange.passages)} passages"),
-                    ("took", f"{exchange.duration_seconds:.1f}s"),
-                ],
-            )
-        with st.expander("🔍 Retrieved context"):
-            if exchange.passages:
-                for passage in exchange.passages:
-                    st.caption(f"`{passage.source}`  ·  distance {passage.distance:.3f}")
-                    st.write(passage.text[:500] + ("..." if len(passage.text) > 500 else ""))
-            else:
-                st.caption("No passages were recorded for this answer.")
+        if not exchange.error:
+            with st.expander("🔍 Retrieved context"):
+                if exchange.passages:
+                    for passage in exchange.passages:
+                        st.caption(f"`{passage.source}`  ·  distance {passage.distance:.3f}")
+                        st.write(passage.text[:500] + ("..." if len(passage.text) > 500 else ""))
+                else:
+                    st.caption("No passages were recorded for this answer.")
         if exchange.reasoning:
             with st.expander("🧠 Model reasoning"):
                 st.text(exchange.reasoning)
@@ -822,6 +850,10 @@ with chat_tab:
                             reasoning=reasoning if message.content else "",
                             duration_seconds=time.time() - started,
                         )
+                        # The transcript was read before the query ran, so it
+                        # does not contain this exchange yet. Rerun to pick it
+                        # up and show the answer straight away.
+                        st.rerun()
                     except Exception as e:
                         history_add(
                             question=question,
@@ -831,7 +863,7 @@ with chat_tab:
                             error=f"Query failed: {e}",
                             duration_seconds=time.time() - started,
                         )
-                        st.error(f"Query failed: {e}")
+                        st.rerun()
 
 # ---------------------------------------------------------------------- #
 # Tab 2 - Files
@@ -916,17 +948,30 @@ with files_tab:
             if selected and (Path(repo_path) / selected).exists():
                 st.markdown("##### Open file")
                 item = next((entry for entry in files if entry.path == selected), None)
-                text, truncated = read_file(repo_path, selected)
                 meta_bits = []
                 if item:
-                    meta_bits.append(f"{item.lines} lines")
+                    if item.kind == "image":
+                        meta_bits.append("image")
+                    else:
+                        meta_bits.append(f"{item.lines} lines")
                     meta_bits.append(f"{item.size} bytes")
                     if item.chunk_count:
                         meta_bits.append(f"{item.chunk_count} chunks indexed")
                 st.caption(f"`{selected}`  ·  " + "  ·  ".join(meta_bits))
-                st.code(text, language=(item.language if item else "") or "text")
-                if truncated:
-                    st.caption("The file is larger than the preview limit and was truncated.")
+
+                if item and item.is_image:
+                    data = read_bytes(repo_path, selected)
+                    if data:
+                        st.image(data, caption=selected, width="stretch")
+                    else:
+                        st.warning("The image could not be read.")
+                elif item and item.is_binary:
+                    st.info("This is a binary file, so there is nothing to show as text. It is not indexed either.")
+                else:
+                    text, truncated = read_file(repo_path, selected)
+                    st.code(text, language=(item.language if item else "") or "text")
+                    if truncated:
+                        st.caption("The file is larger than the preview limit and was truncated.")
 
 # ---------------------------------------------------------------------- #
 # Tab 3 - Index and runtime

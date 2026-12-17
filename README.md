@@ -118,14 +118,27 @@ sidebar - no code changes, no restart.
 
 | Provider | Transport | Notes |
 |---|---|---|
-| `LM Studio (Local)` | OpenAI-compatible API | **Primary local provider.** LM Studio runs natively on macOS. |
-| `Ollama (Local)` | Ollama native API | Fallback. |
-| `Groq` | LiteLLM | Free tier: 6,000 req/min, 6,000 tokens/min. |
-| `NVIDIA NIM` | LiteLLM | NVIDIA-optimised hosted models. |
+| `LM Studio (Local)` | LiteLLM → OpenAI-compatible | **The default.** LM Studio runs natively on macOS. |
+| `Ollama (Local)` | LiteLLM → Ollama | Fallback. |
+| `Groq` | LiteLLM → Groq | Free tier: 6,000 req/min, 6,000 tokens/min. |
+| `NVIDIA NIM` | LiteLLM → NVIDIA NIM | Hosted models at `integrate.api.nvidia.com`. |
 | `OpenAI`, `Anthropic`, `Together AI` | LiteLLM | Hosted providers. |
 | `Custom` | LiteLLM | Any LiteLLM model string. |
 
-**LM Studio (primary):**
+**Everything goes through LiteLLM.** The local servers are not special-cased
+with a raw HTTP call - LM Studio is reached through LiteLLM's `openai` provider
+and Ollama through its `ollama` provider. The sidebar shows the resolved route
+for the current model, so there is never any doubt where a request goes:
+
+```
+LiteLLM model: openai/qwen3.5-4b-mlx
+Routes via LiteLLM → OpenAI-compatible · http://localhost:1234/v1
+```
+
+A model string LiteLLM cannot route is flagged in the sidebar before a query
+is sent, rather than failing after the fact.
+
+**LM Studio (the default):**
 
 ```bash
 # 1. Start LM Studio and load a model
@@ -185,6 +198,9 @@ Ask a question and the answer lands in a transcript that stays on the page.
 Every exchange is kept - the question, the answer, the passages behind it and
 the model that produced it - so nothing has to be copied out by hand.
 
+Answers are rendered as markdown, so the tables, lists and headings a model
+writes come out formatted rather than as raw `**` and `|`.
+
 The transcript is written to `data/history.json`, which means it survives a
 restart, a rebuild or a new browser session. The sidebar lists the last few
 questions; click one to put it back in the box.
@@ -201,6 +217,8 @@ The clone is a real working tree, so the files are readable in the app:
 - **grep** across the whole clone, with the matching lines shown inline
 - a **file viewer** - click any file to read it with syntax highlighting, and
   see its size, line count and chunk count
+- **images are previewed** rather than dumped as bytes, and binary files say
+  so instead of printing mojibake
 
 The point is to check an answer against the code it came from without leaving
 the page.
@@ -389,6 +407,7 @@ app/
 ├── theme.py           the design system and runtime theme detection
 ├── history.py         the question and answer transcript
 ├── repofiles.py       browsing and grepping the cloned files
+├── routing.py         resolves a model string to its LiteLLM provider
 ├── interpreter.py     switches to the project virtualenv when needed
 ├── vectorstore.py     Chroma collection with a numpy fallback, cosine space
 ├── workspace.py       clone lifecycle and on-disk storage
@@ -403,7 +422,8 @@ run.sh                 starts the app on the project virtualenv
 | `streamlit_app.py` | The Streamlit interface and the RAG pipeline that drives it. |
 | `theme.py` | Detects the effective theme at runtime and supplies the light and dark stylesheet. |
 | `history.py` | Writes and reads the question and answer transcript. |
-| `repofiles.py` | Lists, filters, greps and reads the cloned files. |
+| `repofiles.py` | Lists, filters, greps and reads the cloned files, and classifies images and binaries. |
+| `routing.py` | Resolves a model string to the LiteLLM provider that will serve it. |
 | `interpreter.py` | Detects an interpreter that cannot run ChromaDB and restarts the app on the project virtualenv, keeping the port. |
 | `vectorstore.py` | Opens the persistent Chroma client; falls back to a numpy cosine index when Chroma cannot start. |
 | `workspace.py` | Clones repositories into the managed workspace and reports disk usage. |
